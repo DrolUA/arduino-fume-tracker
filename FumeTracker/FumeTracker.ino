@@ -3,6 +3,8 @@
 #include <SD.h>
 #include <string.h>
 #include <stdlib.h>
+#include "Diagnostics.h"
+Diagnostics diagnostics;
 
 const uint8_t RELAY=7, BUTTON=2, GREEN=3, YELLOW=4, RED=5, CS=10;
 const bool RELAY_ACTIVE_LOW=true; // Verify with your relay module.
@@ -33,7 +35,12 @@ void row(Print &out,const __FlashStringHelper *event) {
   out.print(baseline); out.print(','); out.print(calibrated); out.print(',');
   out.print(sensorFault); out.print(','); out.print(fan); out.print(',');
   out.print(manual); out.print(','); out.print(session); out.print(',');
-  out.print(fanSec); out.print(','); out.println(sessionSec);
+  out.print(fanSec); out.print(','); out.print(sessionSec); out.print(',');
+  out.print(diagnostics.flags); out.print(','); out.print(diagnostics.fault); out.print(',');
+  out.print(diagnostics.evaluated); out.print(','); out.print(diagnostics.result.count); out.print(',');
+  out.print(diagnostics.result.mean()); out.print(',');
+  out.print(diagnostics.result.count ? diagnostics.result.minimum : 0); out.print(',');
+  out.println(diagnostics.result.maximum);
 }
 void logEvent(const __FlashStringHelper *event) {
   row(Serial,event);
@@ -55,7 +62,7 @@ void initLog() {
   if (!found) { Serial.println(F("ERR log names exhausted")); return; }
   File f=SD.open(filename,FILE_WRITE);
   if (!f) return;
-  f.println(F("uptime_s,unix_s,event,mq_raw,mq_filtered,baseline,calibrated,sensor_fault,fan,manual,session,fan_total_s,session_total_s"));
+  f.println(F("uptime_s,unix_s,event,mq_raw,mq_filtered,baseline,calibrated,sensor_fault,fan,manual,session,fan_total_s,session_total_s,diag_flags,diag_fault,diag_evaluated,diag_samples,diag_mean,diag_min,diag_max"));
   f.flush(); sdOK=!f.getWriteError(); f.close();
   logEvent(F("BOOT"));
 }
@@ -142,8 +149,22 @@ void sampleSensor() {
       calibrating=false; baseline=calSum/calCount;
       calibrated=calMax-calMin<=30 && baseline>5 && baseline<900 && !rail;
       autoDemand=false;
+      if (calibrated) diagnostics.reset(nowMs);
       logEvent(calibrated?F("CAL_OK"):F("CAL_FAILED"));
     }
+  }
+}
+void checkDiagnostics() {
+  static uint32_t sampledAt=0;
+  if (sampledAt==lastSample) return;
+  sampledAt=lastSample;
+  bool wasFault=diagnostics.fault;
+  if (diagnostics.add(nowMs,raw,calibrated && !calibrating && !sensorFault,
+                      session || manual,fan,baseline)) {
+    logEvent(!diagnostics.evaluated ? F("DIAG_SKIPPED") :
+             (diagnostics.flags ? F("DIAG_WARNING") : F("DIAG_OK")));
+    if (diagnostics.fault!=wasFault)
+      logEvent(diagnostics.fault ? F("DIAG_FAULT") : F("DIAG_RECOVERED"));
   }
 }
 void controlFan() {
@@ -158,7 +179,7 @@ void controlFan() {
     }
   }
   // Fan on during warmup/un-calibrated/fault, and throughout marked soldering.
-  bool desired=!calibrated || sensorFault || autoDemand || manual || session;
+  bool desired=!calibrated || sensorFault || diagnostics.fault || autoDemand || manual || session;
   if (desired!=fan) {
     fan=desired;
     digitalWrite(RELAY,(fan!=RELAY_ACTIVE_LOW)?HIGH:LOW);
@@ -167,7 +188,7 @@ void controlFan() {
   digitalWrite(RED,fan);
   digitalWrite(GREEN,calibrated && !sensorFault && !fan);
   digitalWrite(YELLOW, !sdOK ? (nowMs/150)%2 :
-    ((!calibrated || sensorFault) ? (nowMs/500)%2 : session));
+    ((!calibrated || sensorFault || diagnostics.flags || diagnostics.fault) ? (nowMs/500)%2 : session));
 }
 void accountTime() {
   uint32_t dt=uint32_t(nowMs-lastTick); lastTick=nowMs;
@@ -185,7 +206,6 @@ void setup() {
   Serial.println(F("Warmup 10 min; then CAL in clean air. HELP for commands."));
 }
 void loop() {
-  nowMs=millis(); accountTime(); readButton(); readSerial(); sampleSensor(); controlFan();
+  nowMs=millis(); accountTime(); readButton(); readSerial(); sampleSensor(); checkDiagnostics(); controlFan();
   if (uint32_t(nowMs-lastLog)>=LOG_MS) { lastLog=nowMs; logEvent(F("SAMPLE")); }
 }
-
