@@ -25,7 +25,10 @@ Supported input: `MQ135=490 | Relay=ON | Off_in_ms=3200`,
 CSV does not transmit a shutdown countdown; the app does not invent one.
 Relay means commanded state, not confirmed fan rotation. ADC values are not ppm.
 
-Graph shows five minutes, memory retains at most 3600 samples. Export saves
+The five-minute graph shows raw ADC in purple and, when available, the filtered
+ADC used by the full firmware's automatic relay logic in cyan. Standalone
+telemetry without filtered values shows only the raw series.
+Memory retains at most 3600 samples. Export saves
 retained samples; Start CSV recording streams future samples to disk until stopped.
 Timestamps come from the PC. Demo rows are explicitly labelled `demo` in exports.
 No valid samples for 15 seconds marks relay state unknown. USB disconnect requires
