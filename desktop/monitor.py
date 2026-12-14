@@ -97,7 +97,7 @@ class Monitor:
         cards.pack(fill='x')
         for variable in (self.value, self.relay, self.timer):
             ttk.Label(cards, textvariable=variable, style='Card.TLabel').pack(side='left', expand=True)
-        ttk.Label(root, text='MQ-135 raw ADC (0-1023), not ppm   |   Cyan: sensor   Green: ON threshold   Orange: OFF threshold').pack()
+        ttk.Label(root, text='MQ-135 ADC (not ppm) | Purple: raw | Cyan: filtered (relay input) | Green: ON | Orange: OFF').pack()
         self.canvas = tk.Canvas(root, bg='#152137', highlightthickness=0)
         self.canvas.pack(fill='both', expand=True, padx=16, pady=12)
         self.canvas.bind('<Configure>', lambda event: self.draw())
@@ -218,6 +218,28 @@ class Monitor:
         self.draw()
         self.root.after(200, self.poll)
 
+    def draw_series(self, key, color, x_for, y_for, now):
+        """Draw contiguous samples without filling missing telemetry."""
+        coords = []
+
+        def flush():
+            if len(coords) >= 4:
+                self.canvas.create_line(*coords, fill=color, width=2)
+            elif coords:
+                x, y = coords
+                self.canvas.create_oval(x-3, y-3, x+3, y+3, fill=color, outline='')
+            coords.clear()
+
+        for stamp, row in self.points:
+            if now-stamp > 300:
+                continue
+            value = row[key]
+            if value is None:
+                flush()
+            else:
+                coords.extend((x_for(stamp), y_for(value)))
+        flush()
+
     def draw(self):
         c = self.canvas
         c.delete('all')
@@ -238,15 +260,11 @@ class Monitor:
                 value=self.latest[key]
                 if value is not None and 0<=value<=1023:
                     c.create_line(left,y(value),right,y(value),fill=color,dash=(5,5))
-        coords=[]
-        for stamp,row in self.points:
-            if now-stamp<=300:
-                coords.extend((right-(right-left)*(now-stamp)/300,y(row['raw'])))
-        if len(coords)>=4:
-            c.create_line(*coords,fill='#40d9e6',width=2)
-        elif coords:
-            x,yy=coords
-            c.create_oval(x-3,yy-3,x+3,yy+3,fill='#40d9e6')
+        def x_for(stamp):
+            return right-(right-left)*(now-stamp)/300
+
+        self.draw_series('raw', '#ab92de', x_for, y, now)
+        self.draw_series('filtered', '#40d9e6', x_for, y, now)
         if self.demo:
             c.create_text(right-10,top,text='DEMO',fill='#ffb86b',anchor='ne',font=('Segoe UI',16,'bold'))
 
